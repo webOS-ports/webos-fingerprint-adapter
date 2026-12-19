@@ -682,6 +682,22 @@ static void simple_reply_cb(int reply, const char *error_text, void *user_data)
 	fingerprint_request_free(req);
 }
 
+/*
+ * The device passcode was just shown: luna-authmanager asks for the sensor's
+ * lockout after too many misses to be lifted, as Android's
+ * LockSettingsService does after a credential. Only luna-authmanager may
+ * call it (the fingerprint.lockout group).
+ */
+static bool _service_reset_lockout_cb(LSHandle *handle, LSMessage *message, void *user_data)
+{
+	struct fingerprint_service *service = user_data;
+
+	fpd_client_reset_lockout(service->client, simple_reply_cb,
+	                         fingerprint_request_new(handle, message, false));
+
+	return true;
+}
+
 static bool _service_remove_cb(LSHandle *handle, LSMessage *message, void *user_data)
 {
 	struct fingerprint_service *service = user_data;
@@ -763,6 +779,7 @@ static LSMethod _fingerprint_service_methods[] = {
 	{ "remove", _service_remove_cb },
 	{ "rename", _service_rename_cb },
 	{ "clear", _service_clear_cb },
+	{ "resetLockout", _service_reset_lockout_cb },
 	{ NULL, NULL },
 };
 

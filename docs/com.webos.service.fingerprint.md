@@ -33,14 +33,16 @@ translates its D-Bus API into a webOS-style service API.
 | [`remove`](#remove) | Remove one enrolled fingerprint | No |
 | [`rename`](#rename) | Rename an enrolled fingerprint | No |
 | [`clear`](#clear) | Remove all enrolled fingerprints | No |
+| [`resetLockout`](#resetlockout) | Lift the sensor's lockout once the passcode was shown (luna-authmanager only) | No |
 
 ### Access Control Groups
 
 | ACG | Methods |
 |---|---|
-| `fingerprint.operation` | all methods |
+| `fingerprint.operation` | all methods but `resetLockout` |
 | `fingerprint.identify` | `getStatus`, `identify`, `abort` |
 | `fingerprint.query` | `getStatus`, `getFingerprints` |
+| `fingerprint.lockout` | `resetLockout`; luna-authmanager only |
 
 `com.webos.surfacemanager*` (the compositor, for the lockscreen) is granted
 `fingerprint.operation` and `fingerprint.query` out of the box; other
@@ -366,6 +368,34 @@ None.
 
     luna-send -n 1 luna://com.webos.service.fingerprint/clear '{}'
 
+### resetLockout
+
+Lifts the sensor's own lockout after too many misses. luna-authmanager calls
+it each time the device passcode is matched, as Android's LockSettingsService
+lifts the biometric lockouts after a credential; it is in the
+`fingerprint.lockout` group, which only luna-authmanager holds. biomd asks the
+HAL for a challenge, has Gatekeeper mint an auth token for it, and calls
+`ISession::resetLockout` with that token.
+
+Only an AIDL fingerprint HAL keeps such a lockout. With a HIDL HAL, or before
+any finger was enrolled (no Gatekeeper credential yet), there is nothing to
+lift and the call fails.
+
+#### Parameters
+
+None.
+
+#### Call Returns
+
+| Name | Type | Description |
+|---|---|---|
+| `returnValue` | Boolean | `true` when biomd started the reset. |
+| `errorText` | String | On failure (nothing to lift, biomd unavailable, or an enrolment running). |
+
+#### Example
+
+    luna-send -n 1 luna://com.webos.service.fingerprint/resetLockout '{}'
+
 ## Error Reference
 
 Errors are reported as `"returnValue": false` with an `errorText`; there are
@@ -471,6 +501,7 @@ How LS2 traffic maps onto it:
 | `abort` | `StopEnroll` or `StopIdentify`, whichever matches the running operation |
 | `remove` / `rename` | `RemoveFinger` / `RenameFinger` |
 | `clear` | one `RemoveFinger` per enrolled finger, answered once the last returns |
+| `resetLockout` | `ResetLockout` |
 
 biomd has no `Clear` and no single `Abort`, so those two LS2 methods are
 composed from the calls above. There is no `Verify` equivalent; it was never

@@ -117,6 +117,9 @@ void fpd_client_rename(struct fpd_client *client, const char *finger,
                        const char *new_name, fpd_reply_cb cb, void *user_data);
 /* Clear has no reply value on the wire; reply is 0 on delivery */
 void fpd_client_clear(struct fpd_client *client, fpd_reply_cb cb, void *user_data);
+/* Lift the sensor's lockout after too many misses; FPD_REPLY_FAILED where
+ * the sensor keeps none, or none could be lifted */
+void fpd_client_reset_lockout(struct fpd_client *client, fpd_reply_cb cb, void *user_data);
 
 #endif
 

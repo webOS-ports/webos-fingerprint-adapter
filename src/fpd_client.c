@@ -794,6 +794,31 @@ void fpd_client_abort(struct fpd_client *client, fpd_reply_cb cb, void *user_dat
 		                                               client->cancellable, stop_ready, req);
 }
 
+static void reset_lockout_ready(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+	struct fpd_req *req = user_data;
+	GError *error = NULL;
+	gboolean success = FALSE;
+	gboolean called;
+
+	called = biomd_interface_fingerprint_call_reset_lockout_finish(
+		BIOMD_INTERFACE_FINGERPRINT(source), &success, res, &error);
+
+	reply_call_done(req, called, success, error);
+}
+
+void fpd_client_reset_lockout(struct fpd_client *client, fpd_reply_cb cb, void *user_data)
+{
+	if (!client->daemon) {
+		cb(FPD_REPLY_FAILED, FPD_DAEMON_UNAVAILABLE, user_data);
+		return;
+	}
+
+	biomd_interface_fingerprint_call_reset_lockout(client->daemon, client->cancellable,
+	                                               reset_lockout_ready,
+	                                               fpd_req_new(client, cb, user_data));
+}
+
 static void remove_ready(GObject *source, GAsyncResult *res, gpointer user_data)
 {
 	struct fpd_req *req = user_data;

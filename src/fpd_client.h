@@ -94,6 +94,12 @@ void fpd_client_free(struct fpd_client *client);
 /* True once fpd is running on the bus and answered our first GetState */
 gboolean fpd_client_is_available(struct fpd_client *client);
 
+/* An under-display sensor's type ("under-display-optical",
+ * "under-display-ultrasonic") and centre and radius in display pixels;
+ * FALSE for any other sensor. */
+gboolean fpd_client_get_sensor(struct fpd_client *client, const char **type,
+                               int *x, int *y, int *radius);
+
 /* FPSTATE_* string, "FPSTATE_UNKNOWN" while fpd is unavailable */
 const char *fpd_client_get_state(struct fpd_client *client);
 
@@ -111,6 +117,9 @@ void fpd_client_rename(struct fpd_client *client, const char *finger,
                        const char *new_name, fpd_reply_cb cb, void *user_data);
 /* Clear has no reply value on the wire; reply is 0 on delivery */
 void fpd_client_clear(struct fpd_client *client, fpd_reply_cb cb, void *user_data);
+/* Lift the sensor's lockout after too many misses; FPD_REPLY_FAILED where
+ * the sensor keeps none, or none could be lifted */
+void fpd_client_reset_lockout(struct fpd_client *client, fpd_reply_cb cb, void *user_data);
 
 #endif
 

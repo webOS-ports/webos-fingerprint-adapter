@@ -134,6 +134,23 @@ static jvalue_ref build_status(struct fingerprint_service *service)
 	jobject_put(reply_obj, J_CSTR_TO_JVAL("fingerprints"),
 	            fpd_client_get_fingerprints_json(client));
 
+	/* where an under-display sensor is, so the shell can mark it while an
+	 * enrolment or unlock runs */
+	{
+		const char *type;
+		int x, y, radius;
+
+		if (fpd_client_get_sensor(client, &type, &x, &y, &radius)) {
+			jvalue_ref sensor = jobject_create();
+
+			jobject_put(sensor, J_CSTR_TO_JVAL("type"), jstring_create(type));
+			jobject_put(sensor, J_CSTR_TO_JVAL("x"), jnumber_create_i32(x));
+			jobject_put(sensor, J_CSTR_TO_JVAL("y"), jnumber_create_i32(y));
+			jobject_put(sensor, J_CSTR_TO_JVAL("radius"), jnumber_create_i32(radius));
+			jobject_put(reply_obj, J_CSTR_TO_JVAL("sensor"), sensor);
+		}
+	}
+
 	return reply_obj;
 }
 
@@ -642,6 +659,51 @@ static void abort_reply_cb(int reply, const char *error_text, void *user_data)
 	fingerprint_request_free(req);
 }
 
+static void orphan_abort_reply_cb(int reply, const char *error_text, void *user_data)
+{
+	(void)user_data;
+
+	if (reply != FPD_REPLY_STARTED && reply != FPD_REPLY_ALREADY_IDLE)
+		g_warning("Could not stop an operation nobody waits for any more: %s",
+		          error_text ? error_text : fpd_reply_to_error_text(reply));
+}
+
+/*
+ * A subscriber went away: it cancelled its call, or its process ended. When it
+ * was the last one waiting on the enrolment or identify that still runs, that
+ * operation is stopped, as Android cancels one whose client has died: else the
+ * sensor goes on waiting for a finger, and the shell goes on marking it, for an
+ * app that is not there. luna-service2 calls this before it drops the
+ * subscription, so the leaving subscriber is still counted.
+ */
+static bool _service_subscription_cancel_cb(LSHandle *handle, LSMessage *message,
+                                            void *user_data)
+{
+	struct fingerprint_service *service = user_data;
+	const char *method = LSMessageGetMethod(message);
+	const char *kind = LSMessageGetKind(message);
+	const char *state = fpd_client_get_state(service->client);
+	bool running;
+
+	if (!service->client || !method || !kind)
+		return true;
+
+	if (!strcmp(method, "enroll"))
+		running = !g_strcmp0(state, FPD_STATE_ENROLLING);
+	else if (!strcmp(method, "identify"))
+		running = !g_strcmp0(state, FPD_STATE_IDENTIFYING);
+	else
+		return true;
+
+	if (!running || LSSubscriptionGetHandleSubscribersCount(handle, kind) > 1)
+		return true;
+
+	g_message("Stopping %s: its last client went away", method);
+	fpd_client_abort(service->client, orphan_abort_reply_cb, NULL);
+
+	return true;
+}
+
 static bool _service_abort_cb(LSHandle *handle, LSMessage *message, void *user_data)
 {
 	struct fingerprint_service *service = user_data;
@@ -663,6 +725,22 @@ static void simple_reply_cb(int reply, const char *error_text, void *user_data)
 			error_text ? error_text : fpd_reply_to_error_text(reply));
 
 	fingerprint_request_free(req);
+}
+
+/*
+ * The device passcode was just shown: luna-authmanager asks for the sensor's
+ * lockout after too many misses to be lifted, as Android's
+ * LockSettingsService does after a credential. Only luna-authmanager may
+ * call it (the fingerprint.lockout group).
+ */
+static bool _service_reset_lockout_cb(LSHandle *handle, LSMessage *message, void *user_data)
+{
+	struct fingerprint_service *service = user_data;
+
+	fpd_client_reset_lockout(service->client, simple_reply_cb,
+	                         fingerprint_request_new(handle, message, false));
+
+	return true;
 }
 
 static bool _service_remove_cb(LSHandle *handle, LSMessage *message, void *user_data)
@@ -746,6 +824,7 @@ static LSMethod _fingerprint_service_methods[] = {
 	{ "remove", _service_remove_cb },
 	{ "rename", _service_rename_cb },
 	{ "clear", _service_clear_cb },
+	{ "resetLockout", _service_reset_lockout_cb },
 	{ NULL, NULL },
 };
 
@@ -774,6 +853,13 @@ struct fingerprint_service *fingerprint_service_create(void)
 	if (!LSRegisterCategory(service->handle, "/", _fingerprint_service_methods, NULL,
 	                        NULL, &error)) {
 		g_critical("Failed to register the service category: %s", error.message);
+		LSErrorFree(&error);
+		goto failed;
+	}
+
+	if (!LSSubscriptionSetCancelFunction(service->handle, _service_subscription_cancel_cb,
+	                                     service, &error)) {
+		g_critical("Failed to watch for clients going away: %s", error.message);
 		LSErrorFree(&error);
 		goto failed;
 	}

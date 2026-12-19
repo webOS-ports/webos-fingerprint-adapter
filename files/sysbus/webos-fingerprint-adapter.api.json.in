@@ -17,5 +17,8 @@
     "fingerprint.query": [
         "com.webos.service.fingerprint/getStatus",
         "com.webos.service.fingerprint/getFingerprints"
+    ],
+    "fingerprint.lockout": [
+        "com.webos.service.fingerprint/resetLockout"
     ]
 }

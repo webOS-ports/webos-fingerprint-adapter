@@ -134,6 +134,23 @@ static jvalue_ref build_status(struct fingerprint_service *service)
 	jobject_put(reply_obj, J_CSTR_TO_JVAL("fingerprints"),
 	            fpd_client_get_fingerprints_json(client));
 
+	/* where an under-display sensor is, so the shell can mark it while an
+	 * enrolment or unlock runs */
+	{
+		const char *type;
+		int x, y, radius;
+
+		if (fpd_client_get_sensor(client, &type, &x, &y, &radius)) {
+			jvalue_ref sensor = jobject_create();
+
+			jobject_put(sensor, J_CSTR_TO_JVAL("type"), jstring_create(type));
+			jobject_put(sensor, J_CSTR_TO_JVAL("x"), jnumber_create_i32(x));
+			jobject_put(sensor, J_CSTR_TO_JVAL("y"), jnumber_create_i32(y));
+			jobject_put(sensor, J_CSTR_TO_JVAL("radius"), jnumber_create_i32(radius));
+			jobject_put(reply_obj, J_CSTR_TO_JVAL("sensor"), sensor);
+		}
+	}
+
 	return reply_obj;
 }
 

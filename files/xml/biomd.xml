@@ -65,5 +65,7 @@
     <property name="AcquisitionInfo" type="i" access="read"/>
     <property name="HardwareAvailable" type="b" access="read"/>
     <property name="ValidFingerNames" type="as" access="read"/>
+    <property name="SensorType" type="s" access="read"/>
+    <property name="SensorLocation" type="(iii)" access="read"/>
   </interface>
 </node>

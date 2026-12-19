@@ -86,6 +86,11 @@ struct fpd_client {
 	gint state;
 	gchar **fingers;
 
+	/* an under-display sensor's place, from biomd; sensor_type NULL when
+	 * there is none or biomd is too old to say */
+	gchar *sensor_type;
+	gint sensor_x, sensor_y, sensor_radius;
+
 	enum active_op active_op;
 	guint terminal_grace_id;
 
@@ -335,6 +340,32 @@ static void on_error_info_changed(BiomdInterfaceFingerprint *daemon, gint error,
  * Bus name watching
  */
 
+
+/*
+ * An under-display sensor's type and place, which the shell needs to draw a
+ * marker over it. Constant for the daemon's lifetime, so read once from the
+ * properties the proxy fetched as it was created. A biomd that predates them,
+ * or a sensor that is not under the display, leaves sensor_type NULL.
+ */
+static void read_sensor(struct fpd_client *client, BiomdInterfaceFingerprint *daemon)
+{
+	const gchar *type = biomd_interface_fingerprint_get_sensor_type(daemon);
+	GVariant *location = biomd_interface_fingerprint_get_sensor_location(daemon);
+	gint x = -1, y = -1, radius = 0;
+
+	g_clear_pointer(&client->sensor_type, g_free);
+
+	if (location)
+		g_variant_get(location, "(iii)", &x, &y, &radius);
+
+	if (type && *type && x >= 0 && y >= 0 && radius > 0) {
+		client->sensor_type = g_strdup(type);
+		client->sensor_x = x;
+		client->sensor_y = y;
+		client->sensor_radius = radius;
+		g_message("%s sensor at %d,%d, radius %d", type, x, y, radius);
+	}
+}
 static void daemon_proxy_ready(GObject *source, GAsyncResult *res, gpointer user_data)
 {
 	struct fpd_client *client = user_data;
@@ -375,6 +406,8 @@ static void daemon_proxy_ready(GObject *source, GAsyncResult *res, gpointer user
 
 	fingers = biomd_interface_fingerprint_get_enrolled_fingers(daemon);
 	set_fingers(client, fingers);
+
+	read_sensor(client, daemon);
 }
 
 static void daemon_appeared(GDBusConnection *connection, const gchar *name,
@@ -410,6 +443,7 @@ static void daemon_vanished(GDBusConnection *connection, const gchar *name,
 	}
 
 	client->available = FALSE;
+	g_clear_pointer(&client->sensor_type, g_free);
 	client->state = BIOMD_STATE_IDLE;
 
 	g_strfreev(client->fingers);
@@ -458,7 +492,21 @@ void fpd_client_free(struct fpd_client *client)
 
 	g_object_unref(client->cancellable);
 	g_strfreev(client->fingers);
+	g_free(client->sensor_type);
 	g_free(client);
+}
+
+gboolean fpd_client_get_sensor(struct fpd_client *client, const char **type,
+                               int *x, int *y, int *radius)
+{
+	if (!client->sensor_type)
+		return FALSE;
+
+	*type = client->sensor_type;
+	*x = client->sensor_x;
+	*y = client->sensor_y;
+	*radius = client->sensor_radius;
+	return TRUE;
 }
 
 gboolean fpd_client_is_available(struct fpd_client *client)

@@ -94,6 +94,12 @@ void fpd_client_free(struct fpd_client *client);
 /* True once fpd is running on the bus and answered our first GetState */
 gboolean fpd_client_is_available(struct fpd_client *client);
 
+/* An under-display sensor's type ("under-display-optical",
+ * "under-display-ultrasonic") and centre and radius in display pixels;
+ * FALSE for any other sensor. */
+gboolean fpd_client_get_sensor(struct fpd_client *client, const char **type,
+                               int *x, int *y, int *radius);
+
 /* FPSTATE_* string, "FPSTATE_UNKNOWN" while fpd is unavailable */
 const char *fpd_client_get_state(struct fpd_client *client);
 

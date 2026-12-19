@@ -113,6 +113,7 @@ the fingerprint list changes.
 | `available` | Boolean | `true` once fpd is running and answered its first state query. |
 | `state` | String | fpd's `FPSTATE_*` string; `"FPSTATE_UNKNOWN"` while unavailable. See [FPSTATE values](#fpstate-values). |
 | `fingerprints` | String array | The enrolled fingerprint names. Empty while unavailable. |
+| `sensor` | Object | Only for a sensor under the display, so the shell can mark it while an enrolment or identify runs: `type` (`"under-display-optical"` or `"under-display-ultrasonic"`), and `x`, `y` (its centre) and `radius`, in display pixels from the top left of the panel in its natural orientation. Absent for other sensors, while unavailable, or with a biomd that does not report it. |
 
 #### Subscription Returns
 

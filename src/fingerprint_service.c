@@ -659,6 +659,51 @@ static void abort_reply_cb(int reply, const char *error_text, void *user_data)
 	fingerprint_request_free(req);
 }
 
+static void orphan_abort_reply_cb(int reply, const char *error_text, void *user_data)
+{
+	(void)user_data;
+
+	if (reply != FPD_REPLY_STARTED && reply != FPD_REPLY_ALREADY_IDLE)
+		g_warning("Could not stop an operation nobody waits for any more: %s",
+		          error_text ? error_text : fpd_reply_to_error_text(reply));
+}
+
+/*
+ * A subscriber went away: it cancelled its call, or its process ended. When it
+ * was the last one waiting on the enrolment or identify that still runs, that
+ * operation is stopped, as Android cancels one whose client has died: else the
+ * sensor goes on waiting for a finger, and the shell goes on marking it, for an
+ * app that is not there. luna-service2 calls this before it drops the
+ * subscription, so the leaving subscriber is still counted.
+ */
+static bool _service_subscription_cancel_cb(LSHandle *handle, LSMessage *message,
+                                            void *user_data)
+{
+	struct fingerprint_service *service = user_data;
+	const char *method = LSMessageGetMethod(message);
+	const char *kind = LSMessageGetKind(message);
+	const char *state = fpd_client_get_state(service->client);
+	bool running;
+
+	if (!service->client || !method || !kind)
+		return true;
+
+	if (!strcmp(method, "enroll"))
+		running = !g_strcmp0(state, FPD_STATE_ENROLLING);
+	else if (!strcmp(method, "identify"))
+		running = !g_strcmp0(state, FPD_STATE_IDENTIFYING);
+	else
+		return true;
+
+	if (!running || LSSubscriptionGetHandleSubscribersCount(handle, kind) > 1)
+		return true;
+
+	g_message("Stopping %s: its last client went away", method);
+	fpd_client_abort(service->client, orphan_abort_reply_cb, NULL);
+
+	return true;
+}
+
 static bool _service_abort_cb(LSHandle *handle, LSMessage *message, void *user_data)
 {
 	struct fingerprint_service *service = user_data;
@@ -808,6 +853,13 @@ struct fingerprint_service *fingerprint_service_create(void)
 	if (!LSRegisterCategory(service->handle, "/", _fingerprint_service_methods, NULL,
 	                        NULL, &error)) {
 		g_critical("Failed to register the service category: %s", error.message);
+		LSErrorFree(&error);
+		goto failed;
+	}
+
+	if (!LSSubscriptionSetCancelFunction(service->handle, _service_subscription_cancel_cb,
+	                                     service, &error)) {
+		g_critical("Failed to watch for clients going away: %s", error.message);
 		LSErrorFree(&error);
 		goto failed;
 	}

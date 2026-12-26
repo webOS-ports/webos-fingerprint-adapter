@@ -21,6 +21,7 @@
 
 #include "biomd-interface.h"
 #include "fpd_client.h"
+#include "illumination.h"
 
 #define BIOMD_SERVICE		"io.FuriOS.Biomd"
 #define BIOMD_OBJECT_PATH	"/io/FuriOS/Biomd/Fingerprint"
@@ -90,6 +91,9 @@ struct fpd_client {
 	 * there is none or biomd is too old to say */
 	gchar *sensor_type;
 	gint sensor_x, sensor_y, sensor_radius;
+
+	/* NULL when the panel cannot light an under-display sensor */
+	struct illumination *light;
 
 	enum active_op active_op;
 	guint terminal_grace_id;
@@ -336,6 +340,40 @@ static void on_error_info_changed(BiomdInterfaceFingerprint *daemon, gint error,
 	finish_op(client, FPD_EVENT_FAILED, NULL);
 }
 
+static void report_illumination_ready(GObject *source, GAsyncResult *res,
+                                      gpointer user_data)
+{
+	GError *error = NULL;
+	gboolean success;
+
+	/* not successful just means the finger has left already */
+	if (!biomd_interface_fingerprint_call_report_illumination_finish(
+			BIOMD_INTERFACE_FINGERPRINT(source), &success, res, &error)) {
+		if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+			g_warning("ReportIllumination failed: %s", error->message);
+		g_error_free(error);
+	}
+}
+
+static void on_illumination_changed(gboolean on, void *user_data)
+{
+	struct fpd_client *client = user_data;
+
+	if (client->daemon)
+		biomd_interface_fingerprint_call_report_illumination(client->daemon, on,
+		                                                     client->cancellable,
+		                                                     report_illumination_ready,
+		                                                     NULL);
+}
+
+static void on_illumination_requested(BiomdInterfaceFingerprint *daemon, gboolean on,
+                                      gpointer user_data)
+{
+	struct fpd_client *client = user_data;
+
+	illumination_request(client->light, on);
+}
+
 /*
  * Bus name watching
  */
@@ -397,6 +435,8 @@ static void daemon_proxy_ready(GObject *source, GAsyncResult *res, gpointer user
 	                 G_CALLBACK(on_acquisition_info_changed), client);
 	g_signal_connect(daemon, "error-info-changed",
 	                 G_CALLBACK(on_error_info_changed), client);
+	g_signal_connect(daemon, "illumination-requested",
+	                 G_CALLBACK(on_illumination_requested), client);
 
 	/* The proxy fetched every property while it was being created, so the
 	 * daemon is usable as soon as it exists - there is no equivalent of fpd's
@@ -436,6 +476,7 @@ static void daemon_vanished(GDBusConnection *connection, const gchar *name,
 		finish_op(client, FPD_EVENT_ABORTED, NULL);
 
 	cancel_terminal_grace(client);
+	illumination_off(client->light);
 
 	if (client->daemon) {
 		g_object_unref(client->daemon);
@@ -466,6 +507,7 @@ struct fpd_client *fpd_client_create(fpd_state_cb state_cb, fpd_event_cb event_c
 	client->event_cb = event_cb;
 	client->user_data = user_data;
 	client->cancellable = g_cancellable_new();
+	client->light = illumination_create(NULL, on_illumination_changed, client);
 
 	client->daemon_watch = g_bus_watch_name(G_BUS_TYPE_SYSTEM, BIOMD_SERVICE,
 	                                        G_BUS_NAME_WATCHER_FLAGS_NONE,
@@ -486,6 +528,8 @@ void fpd_client_free(struct fpd_client *client)
 
 	if (client->daemon_watch)
 		g_bus_unwatch_name(client->daemon_watch);
+
+	illumination_free(client->light);
 
 	if (client->daemon)
 		g_object_unref(client->daemon);

@@ -41,6 +41,10 @@
     <method name="ResetLockout">
       <arg name="success" type="b" direction="out"/>
     </method>
+    <method name="ReportIllumination">
+      <arg name="on" type="b" direction="in"/>
+      <arg name="success" type="b" direction="out"/>
+    </method>
 
     <signal name="StateChanged">
       <arg name="state" type="i"/>
@@ -59,6 +63,9 @@
     </signal>
     <signal name="Identified">
       <arg name="finger_name" type="s"/>
+    </signal>
+    <signal name="IlluminationRequested">
+      <arg name="on" type="b"/>
     </signal>
 
     <property name="State" type="i" access="read"/>

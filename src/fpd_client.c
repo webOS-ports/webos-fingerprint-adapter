@@ -22,6 +22,7 @@
 #include "biomd-interface.h"
 #include "fpd_client.h"
 #include "illumination.h"
+#include "udfps_touch.h"
 
 #define BIOMD_SERVICE		"io.FuriOS.Biomd"
 #define BIOMD_OBJECT_PATH	"/io/FuriOS/Biomd/Fingerprint"
@@ -34,6 +35,9 @@
 #define FPD_STATE_IDLE			"FPSTATE_IDLE"
 #define FPD_STATE_ENROLLING		"FPSTATE_ENROLLING"
 #define FPD_STATE_IDENTIFYING	"FPSTATE_IDENTIFYING"
+
+#define SENSOR_OPTICAL			"under-display-optical"
+#define SENSOR_ULTRASONIC		"under-display-ultrasonic"
 
 /* biomd's BiometricState */
 enum biomd_state {
@@ -94,6 +98,9 @@ struct fpd_client {
 
 	/* NULL when the panel cannot light an under-display sensor */
 	struct illumination *light;
+
+	/* watches for a finger on an under-display sensor, NULL without one */
+	UdfpsTouch *touch;
 
 	enum active_op active_op;
 	guint terminal_grace_id;
@@ -256,12 +263,15 @@ static void set_fingers(struct fpd_client *client, const gchar *const *fingers)
  * Signals
  */
 
+static void update_touch(struct fpd_client *client);
+
 static void on_state_changed(BiomdInterfaceFingerprint *daemon, gint state,
                              gpointer user_data)
 {
 	struct fpd_client *client = user_data;
 
 	client->state = state;
+	update_touch(client);
 
 	/* The terminal signal for this operation may still be on its way, so do
 	 * not end the operation here - just make sure it cannot hang forever. */
@@ -340,44 +350,120 @@ static void on_error_info_changed(BiomdInterfaceFingerprint *daemon, gint error,
 	finish_op(client, FPD_EVENT_FAILED, NULL);
 }
 
-static void report_illumination_ready(GObject *source, GAsyncResult *res,
-                                      gpointer user_data)
+/*
+ * An under-display sensor does not see the finger itself. While biomd wants
+ * one, watch the touchscreen, light the panel under it, and pass both on.
+ */
+
+static void finger_call_done(gboolean called, const char *method, GError *error)
+{
+	/* an unsuccessful answer just means the operation has ended already */
+	if (called)
+		return;
+
+	if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+		g_warning("%s failed: %s", method, error->message);
+	g_error_free(error);
+}
+
+static void finger_down_ready(GObject *source, GAsyncResult *res, gpointer user_data)
 {
 	GError *error = NULL;
 	gboolean success;
 
-	/* not successful just means the finger has left already */
-	if (!biomd_interface_fingerprint_call_report_illumination_finish(
-			BIOMD_INTERFACE_FINGERPRINT(source), &success, res, &error)) {
-		if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-			g_warning("ReportIllumination failed: %s", error->message);
-		g_error_free(error);
-	}
+	finger_call_done(biomd_interface_fingerprint_call_finger_down_finish(
+	                     BIOMD_INTERFACE_FINGERPRINT(source), &success, res, &error),
+	                 "FingerDown", error);
+}
+
+static void ui_ready_ready(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+	GError *error = NULL;
+	gboolean success;
+
+	finger_call_done(biomd_interface_fingerprint_call_ui_ready_finish(
+	                     BIOMD_INTERFACE_FINGERPRINT(source), &success, res, &error),
+	                 "UiReady", error);
+}
+
+static void finger_up_ready(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+	GError *error = NULL;
+	gboolean success;
+
+	finger_call_done(biomd_interface_fingerprint_call_finger_up_finish(
+	                     BIOMD_INTERFACE_FINGERPRINT(source), &success, res, &error),
+	                 "FingerUp", error);
+}
+
+static void on_finger_down(gpointer user_data, gint32 pointer_id, float x, float y,
+                           float minor, float major)
+{
+	struct fpd_client *client = user_data;
+
+	if (!client->daemon)
+		return;
+
+	biomd_interface_fingerprint_call_finger_down(client->daemon, (gint) x, (gint) y,
+	                                             minor, major, client->cancellable,
+	                                             finger_down_ready, NULL);
+
+	if (g_strcmp0(client->sensor_type, SENSOR_OPTICAL) == 0)
+		illumination_request(client->light, TRUE);
+}
+
+static void on_finger_up(gpointer user_data, gint32 pointer_id, float x, float y,
+                         float minor, float major)
+{
+	struct fpd_client *client = user_data;
+
+	illumination_off(client->light);
+
+	if (client->daemon)
+		biomd_interface_fingerprint_call_finger_up(client->daemon, client->cancellable,
+		                                           finger_up_ready, NULL);
 }
 
 static void on_illumination_changed(gboolean on, void *user_data)
 {
 	struct fpd_client *client = user_data;
 
-	if (client->daemon)
-		biomd_interface_fingerprint_call_report_illumination(client->daemon, on,
-		                                                     client->cancellable,
-		                                                     report_illumination_ready,
-		                                                     NULL);
+	if (on && client->daemon)
+		biomd_interface_fingerprint_call_ui_ready(client->daemon, client->cancellable,
+		                                          ui_ready_ready, NULL);
 }
 
-static void on_illumination_requested(BiomdInterfaceFingerprint *daemon, gboolean on,
-                                      gpointer user_data)
+/* Watch the touchscreen only while biomd wants a finger */
+static void update_touch(struct fpd_client *client)
 {
-	struct fpd_client *client = user_data;
+	if (!client->touch)
+		return;
 
-	illumination_request(client->light, on);
+	if (client->state != BIOMD_STATE_IDLE) {
+		if (!udfps_touch_start(client->touch))
+			g_warning("Cannot watch the touchscreen, the sensor will not see a finger");
+	} else {
+		udfps_touch_stop(client->touch);
+		illumination_off(client->light);
+	}
 }
 
 /*
  * Bus name watching
  */
 
+/* biomd's FingerprintSensorType; NULL for a sensor that is not under the display */
+static const gchar *sensor_type_name(gint type)
+{
+	switch (type) {
+	case 1: /* SENSOR_UNDER_SCREEN_OPTICAL */
+		return SENSOR_OPTICAL;
+	case 2: /* SENSOR_UNDER_SCREEN_ULTRASONIC */
+		return SENSOR_ULTRASONIC;
+	default:
+		return NULL;
+	}
+}
 
 /*
  * An under-display sensor's type and place, which the shell needs to draw a
@@ -387,23 +473,30 @@ static void on_illumination_requested(BiomdInterfaceFingerprint *daemon, gboolea
  */
 static void read_sensor(struct fpd_client *client, BiomdInterfaceFingerprint *daemon)
 {
-	const gchar *type = biomd_interface_fingerprint_get_sensor_type(daemon);
+	const gchar *type = sensor_type_name(biomd_interface_fingerprint_get_sensor_type(daemon));
 	GVariant *location = biomd_interface_fingerprint_get_sensor_location(daemon);
+	static const UdfpsTouchCallbacks touch_callbacks = {
+		.down = on_finger_down,
+		.up = on_finger_up,
+	};
 	gint x = -1, y = -1, radius = 0;
 
+	g_clear_pointer(&client->touch, udfps_touch_free);
 	g_clear_pointer(&client->sensor_type, g_free);
 
 	if (location)
 		g_variant_get(location, "(iii)", &x, &y, &radius);
 
-	if (type && *type && x >= 0 && y >= 0 && radius > 0) {
+	if (type && x >= 0 && y >= 0 && radius > 0) {
 		client->sensor_type = g_strdup(type);
 		client->sensor_x = x;
 		client->sensor_y = y;
 		client->sensor_radius = radius;
+		client->touch = udfps_touch_new(x, y, radius, &touch_callbacks, client);
 		g_message("%s sensor at %d,%d, radius %d", type, x, y, radius);
 	}
 }
+
 static void daemon_proxy_ready(GObject *source, GAsyncResult *res, gpointer user_data)
 {
 	struct fpd_client *client = user_data;
@@ -435,8 +528,6 @@ static void daemon_proxy_ready(GObject *source, GAsyncResult *res, gpointer user
 	                 G_CALLBACK(on_acquisition_info_changed), client);
 	g_signal_connect(daemon, "error-info-changed",
 	                 G_CALLBACK(on_error_info_changed), client);
-	g_signal_connect(daemon, "illumination-requested",
-	                 G_CALLBACK(on_illumination_requested), client);
 
 	/* The proxy fetched every property while it was being created, so the
 	 * daemon is usable as soon as it exists - there is no equivalent of fpd's
@@ -448,6 +539,7 @@ static void daemon_proxy_ready(GObject *source, GAsyncResult *res, gpointer user
 	set_fingers(client, fingers);
 
 	read_sensor(client, daemon);
+	update_touch(client);
 }
 
 static void daemon_appeared(GDBusConnection *connection, const gchar *name,
@@ -484,6 +576,7 @@ static void daemon_vanished(GDBusConnection *connection, const gchar *name,
 	}
 
 	client->available = FALSE;
+	g_clear_pointer(&client->touch, udfps_touch_free);
 	g_clear_pointer(&client->sensor_type, g_free);
 	client->state = BIOMD_STATE_IDLE;
 
@@ -529,6 +622,7 @@ void fpd_client_free(struct fpd_client *client)
 	if (client->daemon_watch)
 		g_bus_unwatch_name(client->daemon_watch);
 
+	udfps_touch_free(client->touch);
 	illumination_free(client->light);
 
 	if (client->daemon)

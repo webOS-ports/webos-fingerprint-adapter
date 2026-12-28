@@ -95,9 +95,26 @@ TEST_F(Illumination, FingerLeavesBeforeSettled) {
 	create();
 	illumination_request(light, TRUE);
 	illumination_request(light, FALSE);
-	spin(100);
+	EXPECT_EQ(reports, std::vector<gboolean>({FALSE}));
+	spin(20);
+	EXPECT_EQ(value(), "1") << "not switched off while it is still being lit";
+	spin(80);
 	EXPECT_EQ(value(), "0");
 	EXPECT_EQ(reports, std::vector<gboolean>({FALSE}));
+}
+
+TEST_F(Illumination, FingerBackBeforeSettled) {
+	create();
+	illumination_request(light, TRUE);
+	spin(20);
+	illumination_off(light);
+	spin(10);
+	illumination_request(light, TRUE);
+	spin(35);
+	EXPECT_TRUE(reports.empty()) << "settles again for the second touch";
+	spin(65);
+	EXPECT_EQ(value(), "1");
+	EXPECT_EQ(reports, std::vector<gboolean>({TRUE}));
 }
 
 TEST_F(Illumination, OffIsSilent) {
@@ -112,10 +129,12 @@ TEST_F(Illumination, OffIsSilent) {
 TEST_F(Illumination, FreeTurnsItOff) {
 	create();
 	illumination_request(light, TRUE);
+	gint64 start = g_get_monotonic_time();
 	illumination_free(light);
 	light = nullptr;
-	spin(100);
+	EXPECT_GE(g_get_monotonic_time() - start, 50000);
 	EXPECT_EQ(value(), "0");
+	spin(100);
 	EXPECT_TRUE(reports.empty());
 }
 

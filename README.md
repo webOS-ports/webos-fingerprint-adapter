@@ -27,13 +27,16 @@ cannot work on a Halium port: fpd reaches the HAL through libhybris and dlopens
 `libbiometry_fp_api.so`, a shim that is not built into the Android system
 image, then calls through the NULL result and dies on every start.
 
-Optical under-display sensors
------------------------------
+Under-display sensors
+---------------------
 
-Such a sensor sees the finger by the light of the panel. When biomd emits
-`IlluminationRequested`, the adapter switches the panel's
-`/sys/class/backlight/*/local_hbm_mode` and answers with `ReportIllumination`
-once the panel is lit. Without that node it leaves the request alone.
+Such a sensor does not see the finger by itself. While biomd enrols or
+identifies, the adapter reads the touchscreen, without grabbing it, and tells
+biomd with `FingerDown` and `FingerUp` when a finger is on the sensor.
+
+An optical one also needs the light of the panel. The adapter switches
+`/sys/class/backlight/*/local_hbm_mode` on under the finger and calls `UiReady`
+once the panel is lit. Without that node it leaves that out.
 
 Luna service API
 ----------------

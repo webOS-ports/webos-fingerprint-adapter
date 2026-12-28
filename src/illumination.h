@@ -23,7 +23,7 @@
 
 /**
  * Lights an optical under-display sensor with the panel's local high
- * brightness mode, for biomd's IlluminationRequested signal.
+ * brightness mode, while a finger is on it.
  */
 
 struct illumination;
@@ -36,13 +36,15 @@ typedef void (*illumination_cb)(gboolean on, void *user_data);
 struct illumination *illumination_create(const char *backlight_dir,
                                          illumination_cb cb, void *user_data);
 
-/* Turns the light off, without calling back */
+/* Turns the light off, without calling back; waits for one that is still
+ * being lit */
 void illumination_free(struct illumination *light);
 
 /* Answered through the callback, for on once the panel has settled */
 void illumination_request(struct illumination *light, gboolean on);
 
-/* Turns the light off, without calling back */
+/* Turns the light off, without calling back; one that is still being lit goes
+ * off once it has settled */
 void illumination_off(struct illumination *light);
 
 #endif

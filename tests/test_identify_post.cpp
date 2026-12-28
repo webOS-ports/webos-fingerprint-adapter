@@ -189,7 +189,7 @@ TEST_F(IdentifyPost, SameCall)
 }
 
 // The sensor's own lockout has to reach the lock screen as a lockout: as a plain
-// abort, the shell re-arms, fails again, and never says why it stopped.
+// abort, the shell re-arms and never says that it takes the passcode now.
 TEST_F(IdentifyPost, ALockoutIsToldAsALockout)
 {
     LSMessage *shell = fakels2::subscribe("/identify", "com.webos.surfacemanager-cardshell", 1);

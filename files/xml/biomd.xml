@@ -38,7 +38,17 @@
       <arg name="finger_name" type="s" direction="in"/>
       <arg name="enrollment_date" type="x" direction="out"/>
     </method>
-    <method name="ResetLockout">
+    <method name="FingerDown">
+      <arg name="x" type="i" direction="in"/>
+      <arg name="y" type="i" direction="in"/>
+      <arg name="minor" type="d" direction="in"/>
+      <arg name="major" type="d" direction="in"/>
+      <arg name="success" type="b" direction="out"/>
+    </method>
+    <method name="UiReady">
+      <arg name="success" type="b" direction="out"/>
+    </method>
+    <method name="FingerUp">
       <arg name="success" type="b" direction="out"/>
     </method>
 
@@ -68,7 +78,7 @@
     <property name="AcquisitionInfo" type="i" access="read"/>
     <property name="HardwareAvailable" type="b" access="read"/>
     <property name="ValidFingerNames" type="as" access="read"/>
-    <property name="SensorType" type="s" access="read"/>
+    <property name="SensorType" type="i" access="read"/>
     <property name="SensorLocation" type="(iii)" access="read"/>
   </interface>
 </node>

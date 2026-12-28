@@ -38,9 +38,6 @@
       <arg name="finger_name" type="s" direction="in"/>
       <arg name="enrollment_date" type="x" direction="out"/>
     </method>
-    <method name="ResetLockout">
-      <arg name="success" type="b" direction="out"/>
-    </method>
     <method name="ReportIllumination">
       <arg name="on" type="b" direction="in"/>
       <arg name="success" type="b" direction="out"/>

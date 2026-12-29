@@ -35,8 +35,8 @@ identifies, the adapter reads the touchscreen, without grabbing it, and tells
 biomd with `FingerDown` and `FingerUp` when a finger is on the sensor.
 
 An optical one also needs the light of the panel. The adapter switches
-`/sys/class/backlight/*/local_hbm_mode` on under the finger and calls `UiReady`
-once the panel is lit. Without that node it leaves that out.
+`/sys/class/backlight/*/local_hbm_mode` on under the finger and calls
+`SensorIsIlluminated` once the panel is lit. Without that node it leaves that out.
 
 Luna service API
 ----------------

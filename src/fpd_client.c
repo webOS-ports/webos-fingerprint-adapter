@@ -376,14 +376,15 @@ static void finger_down_ready(GObject *source, GAsyncResult *res, gpointer user_
 	                 "FingerDown", error);
 }
 
-static void ui_ready_ready(GObject *source, GAsyncResult *res, gpointer user_data)
+static void sensor_is_illuminated_ready(GObject *source, GAsyncResult *res,
+                                        gpointer user_data)
 {
 	GError *error = NULL;
 	gboolean success;
 
-	finger_call_done(biomd_interface_fingerprint_call_ui_ready_finish(
+	finger_call_done(biomd_interface_fingerprint_call_sensor_is_illuminated_finish(
 	                     BIOMD_INTERFACE_FINGERPRINT(source), &success, res, &error),
-	                 "UiReady", error);
+	                 "SensorIsIlluminated", error);
 }
 
 static void finger_up_ready(GObject *source, GAsyncResult *res, gpointer user_data)
@@ -429,8 +430,10 @@ static void on_illumination_changed(gboolean on, void *user_data)
 	struct fpd_client *client = user_data;
 
 	if (on && client->daemon)
-		biomd_interface_fingerprint_call_ui_ready(client->daemon, client->cancellable,
-		                                          ui_ready_ready, NULL);
+		biomd_interface_fingerprint_call_sensor_is_illuminated(client->daemon,
+		                                                       client->cancellable,
+		                                                       sensor_is_illuminated_ready,
+		                                                       NULL);
 }
 
 /* Watch the touchscreen only while biomd wants a finger */

@@ -45,7 +45,7 @@
       <arg name="major" type="d" direction="in"/>
       <arg name="success" type="b" direction="out"/>
     </method>
-    <method name="UiReady">
+    <method name="SensorIsIlluminated">
       <arg name="success" type="b" direction="out"/>
     </method>
     <method name="FingerUp">
